@@ -177,47 +177,65 @@ async function persistTokens(data: LoginResponse) {
 }
 
 // --- Refresh automático de JWT ---
-let refreshPromise: Promise<boolean> | null = null;
+/** El backend rechazó la sesión del responsable y no se pudo renovar: hay que volver a iniciar sesión. */
+export class SessionExpiredError extends Error {
+    constructor(message = 'Sesión expirada. Volvé a iniciar sesión.') {
+        super(message);
+        this.name = 'SessionExpiredError';
+    }
+}
 
-async function tryRefresh(): Promise<boolean> {
+/**
+ *  - ok:          se renovó el JWT.
+ *  - rejected:    el backend rechazó el refresh token (sesión inválida): se cerró la sesión local.
+ *  - unavailable: no se pudo renovar por un problema temporal (red, 5xx, API key mal cargada).
+ *                 NO se cierra la sesión: el usuario puede reintentar.
+ */
+type RefreshResult = 'ok' | 'rejected' | 'unavailable';
+
+let refreshPromise: Promise<RefreshResult> | null = null;
+
+async function tryRefresh(): Promise<RefreshResult> {
     if (refreshPromise) return refreshPromise;
 
-    refreshPromise = (async () => {
+    refreshPromise = (async (): Promise<RefreshResult> => {
         try {
             const rt = await tokenStorage.getRefreshToken();
-            if (!rt) return false;
+            if (!rt) return 'rejected';
 
-            const res = await fetch(`${API_URL}/auth/refresh`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 
-                            'x-api-key': API_KEY, },
-                body: JSON.stringify({ refresh_token: rt }),
-            });
+            let res: Response;
+            try {
+                res = await fetch(`${API_URL}/auth/refresh`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY },
+                    body: JSON.stringify({ refresh_token: rt }),
+                });
+            } catch {
+                return 'unavailable'; // sin conexión
+            }
 
             if (!res.ok) {
-                await tokenStorage.clearAll();
-                return false;
+                const body = await res.json().catch(() => ({}));
+                // El controlador de auth rechaza con { error } (400/401): sesión inválida o vencida.
+                // Un 401 de la API key viene como { message } y un 5xx es temporal: no cierran la sesión.
+                if ([400, 401, 403].includes(res.status) && typeof body?.error === 'string') {
+                    await tokenStorage.clearAll();
+                    return 'rejected';
+                }
+                return 'unavailable';
             }
 
-            const data = await res.json();
-
-            // Ajustar si el back devuelve otro nombre (ver paso siguiente)
-            const newAccess = data.JWT ?? data.access_token;
-            const newRefresh = data.refresh_token;
-
-            if (!newAccess) {
-                console.warn('[tryRefresh] Respuesta sin token:', data);
-                return false;
-            }
+            const data = await res.json().catch(() => null);
+            const newAccess = data?.JWT ?? data?.access_token;
+            if (!newAccess) return 'unavailable';
 
             await tokenStorage.setAccessToken(newAccess);
-            if (newRefresh) await tokenStorage.setRefreshToken(newRefresh);
+            if (data.refresh_token) await tokenStorage.setRefreshToken(data.refresh_token);
             if (data.user) await tokenStorage.setUser(data.user);
-
-            return true;
+            return 'ok';
         } catch (e) {
             console.warn('[tryRefresh] Error:', e);
-            return false;
+            return 'unavailable';
         } finally {
             refreshPromise = null;
         }
@@ -232,7 +250,12 @@ async function tryRefresh(): Promise<boolean> {
  * "Token inválido o expirado", ese caso puntual también se trata como sesión expirada.
  */
 async function isSessionExpired(response: Response): Promise<boolean> {
-    if (response.status === 401) return true;
+    if (response.status === 401) {
+        // El JWT rechazado responde { error }. La API key rechazada también es 401, pero con
+        // { success: false, message }: es un problema de configuración, no una sesión vencida.
+        const body = await response.clone().json().catch(() => ({}));
+        return typeof body?.error === 'string';
+    }
     if (response.status !== 403) return false;
     const body = await response.clone().json().catch(() => ({}));
     return typeof body?.error === 'string' && /token.*(inv[aá]lido|expirado)/i.test(body.error);
@@ -256,10 +279,11 @@ async function fetchWithAuth(endpoint: string, options: RequestInit = {}, _retry
     // Solo una sesión expirada dispara el refresh. Un 403 es "autenticado pero sin permiso"
     // y debe mostrarse como error normal, no cerrar la sesión.
     if (await isSessionExpired(response)) {
-        if (_retry) throw new Error('Sesión expirada. Volvé a iniciar sesión.');
+        if (_retry) throw new SessionExpiredError();
         const refreshed = await tryRefresh();
-        if (refreshed) return fetchWithAuth(endpoint, options, true);   // ← solo 1 reintento
-        throw new Error('Sesión expirada. Volvé a iniciar sesión.');
+        if (refreshed === 'ok') return fetchWithAuth(endpoint, options, true);   // ← solo 1 reintento
+        if (refreshed === 'rejected') throw new SessionExpiredError();
+        throw new Error('No se pudo renovar la sesión porque el servidor no respondió. Intentá de nuevo en unos instantes.');
     }
 
     if (!response.ok) {
@@ -322,6 +346,31 @@ export const api = {
         // El backend responde { devices: [...] }
         const res = await fetchWithAuth('/devices');
         return Array.isArray(res?.devices) ? res.devices : [];
+    },
+
+    /**
+     * Estado de la sesión guardada del responsable (se usa al abrir la app o recargar la página).
+     *  - none:       no hay sesión, o el backend la rechazó (ya se limpió): ir al inicio.
+     *  - valid:      hay sesión y el backend la aceptó (renovando el JWT si hizo falta).
+     *  - unverified: hay sesión guardada pero no se pudo verificar (sin conexión o servidor caído):
+     *                se conserva y se entra igual, sin cerrar la sesión por un problema temporal.
+     */
+    restoreSession: async (): Promise<'none' | 'valid' | 'unverified'> => {
+        const [access, refresh] = await Promise.all([
+            tokenStorage.getAccessToken(),
+            tokenStorage.getRefreshToken(),
+        ]);
+        if (!access && !refresh) return 'none';
+        try {
+            await fetchWithAuth('/devices'); // consulta liviana: renueva el JWT si venció
+            return 'valid';
+        } catch (e) {
+            if (e instanceof SessionExpiredError) {
+                await tokenStorage.clearAll();
+                return 'none';
+            }
+            return 'unverified';
+        }
     },
 
     // --- EVENTOS Y ALERTAS (responsable) ---
