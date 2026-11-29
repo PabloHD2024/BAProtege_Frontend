@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Button from '../components/Button';
 import PinEntry from '../components/PinEntry';
 import { FigmaScreen, PageTitle, SurfaceCard, FIGMA_COLORS } from '../components';
 import { deviceApi, pairingApi, type DeviceLinkState } from '../services/api';
+import { deviceSession } from '../services/deviceSession';
 import {
     clearDeviceRulesCache,
     syncAllRules,
@@ -21,7 +22,11 @@ export default function ProtectedHomeScreen({ navigation }: AppScreenProps<'Prot
     const [state, setState] = useState<ViewState>('loading');
     const [busy, setBusy] = useState(false);
     const [syncing, setSyncing] = useState(false);
-    const [syncError, setSyncError] = useState<string | null>(null);
+    // Avisos de sincronización (no implican que se haya perdido el vínculo)
+    const [syncMessages, setSyncMessages] = useState<string[]>([]);
+    const [revokedNotice, setRevokedNotice] = useState<string | null>(null);
+    // Evita enviar el PIN dos veces (doble toque o Enter + clic antes de que cambie `busy`)
+    const submitting = useRef(false);
     const [systemRules, setSystemRules] = useState<SystemRulesCache | null>(null);
     const [deviceRules, setDeviceRules] = useState<DeviceRulesCache | null>(null);
 
@@ -29,13 +34,22 @@ export default function ProtectedHomeScreen({ navigation }: AppScreenProps<'Prot
     // Si algo falla, se conserva y muestra la última lista válida guardada.
     const refreshState = useCallback(async () => {
         setSyncing(true);
-        setSyncError(null);
+        setSyncMessages([]);
         try {
+            const hadCredential = !!(await deviceSession.getToken());
             const outcome = await syncAllRules();
             setState(outcome.state);
             setDeviceRules(outcome.custom);
             setSystemRules(outcome.system);
-            setSyncError(outcome.error);
+            setSyncMessages(
+                [outcome.problem?.message, outcome.systemError].filter((m): m is string => !!m)
+            );
+            // El backend confirmó que ya no está vinculado y antes sí tenía credencial
+            setRevokedNotice(
+                outcome.state === 'unlinked' && hadCredential
+                    ? 'Este dispositivo fue desvinculado. Ingresá un nuevo código para volver a vincularlo.'
+                    : null
+            );
         } finally {
             setSyncing(false);
         }
@@ -46,16 +60,23 @@ export default function ProtectedHomeScreen({ navigation }: AppScreenProps<'Prot
     }, [refreshState]);
 
     const handleVincular = async () => {
+        if (submitting.current) return;
         if (codigo.length !== 6) return notify('Error', 'El código debe tener 6 dígitos.');
+        submitting.current = true;
         setBusy(true);
         try {
             await pairingApi.consumePairingCode(codigo, 'Dispositivo protegido');
+            // Vínculo nuevo: no se arrastran reglas ni estado de un vínculo anterior
+            await clearDeviceRulesCache();
             setCodigo('');
+            setRevokedNotice(null);
+            setDeviceRules(null);
             setState('linked');
             refreshState(); // primera sincronización de reglas
         } catch (error: any) {
             notify('No se pudo vincular', error.message);
         } finally {
+            submitting.current = false;
             setBusy(false);
         }
     };
@@ -104,6 +125,7 @@ export default function ProtectedHomeScreen({ navigation }: AppScreenProps<'Prot
                     title="Vincular dispositivo"
                     subtitle="Ingresá el código de 6 dígitos que generó el responsable desde su panel."
                 />
+                {revokedNotice ? <Text style={styles.warning}>{revokedNotice}</Text> : null}
                 <View style={styles.pin}>
                     <PinEntry
                         value={codigo}
@@ -139,12 +161,11 @@ export default function ProtectedHomeScreen({ navigation }: AppScreenProps<'Prot
                 }
             />
 
-            {state === 'offline' ? (
-                <Text style={styles.warning}>
-                    No se pudo verificar el estado (sin conexión). Se muestra la última lista guardada.
+            {syncMessages.map(message => (
+                <Text key={message} style={styles.warning}>
+                    {message}
                 </Text>
-            ) : null}
-            {syncError ? <Text style={styles.warning}>{syncError}</Text> : null}
+            ))}
 
             {state !== 'pending' ? (
                 <SurfaceCard>

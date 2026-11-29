@@ -97,13 +97,22 @@ export type DeviceSyncResponse = {
     };
 };
 
+/**
+ * Resultado de consultar las reglas del dispositivo protegido.
+ *  - ok:      el backend respondió con reglas (el dispositivo sigue vinculado).
+ *  - state:   el backend CONFIRMÓ que está en desvinculación pendiente o desvinculado.
+ *  - offline: no hubo conexión con el servidor.
+ *  - error:   el servidor respondió, pero eso no confirma ni niega el vínculo
+ *             (error 5xx, API key rechazada, petición inválida, etc.).
+ */
 export type DeviceSyncResult =
     | { kind: 'ok'; response: DeviceSyncResponse }
     | { kind: 'state'; state: 'pending' | 'unlinked' }
-    | { kind: 'offline' };
+    | { kind: 'offline' }
+    | { kind: 'error'; status: number; message: string };
 
-/** Resultado de consultar el estado del dispositivo protegido contra el backend. */
-export type DeviceLinkState = 'linked' | 'pending' | 'unlinked' | 'offline';
+/** Estado del vínculo del dispositivo protegido, confirmado por el backend. */
+export type DeviceLinkState = 'linked' | 'pending' | 'unlinked';
 
 type RawCustomRule = {
     id: string;
@@ -480,9 +489,27 @@ export const syncApi = {
 };
 
 /**
- * GET /sync/custom/device con device_token + device_uuid. Traduce el estado del vínculo:
- *   200 -> ok | 403 "pendiente" -> pending | 401/403 restantes -> unlinked | sin red -> offline.
+ * Interpreta una respuesta de error de GET /sync/custom/device.
+ *
+ * Solo se considera "desvinculado" o "pendiente" lo que el backend afirma explícitamente
+ * (deviceAuthMiddleware). Todo lo demás es un error que NO confirma el estado del vínculo:
+ *  - 401 con { message } es de la API key (apiKeyMiddleware), no de la credencial del dispositivo.
+ *  - 403 "Token inválido o expirado" es el catch genérico del middleware ante una falla interna.
+ *  - 403 de inconsistencia de uuid, 400, 429 y 5xx tampoco prueban una desvinculación.
  */
+export function classifyDeviceSyncError(status: number, message: string): DeviceSyncResult {
+    const msg = (message || '').toLowerCase();
+
+    if (status === 403 && msg.includes('pendiente')) return { kind: 'state', state: 'pending' };
+    if (status === 403 && /desvinculado|revocado/.test(msg)) return { kind: 'state', state: 'unlinked' };
+    // La credencial del dispositivo no existe en el backend: ya no es válida
+    if (status === 401 && /credencial de dispositivo.*(inv[aá]lida|no registrada)/.test(msg)) {
+        return { kind: 'state', state: 'unlinked' };
+    }
+    return { kind: 'error', status, message };
+}
+
+/** GET /sync/custom/device con device_token + device_uuid (ver DeviceSyncResult). */
 async function fetchDeviceCustomRules(
     meta?: { timestamp: number; checksum: string }
 ): Promise<DeviceSyncResult> {
@@ -496,38 +523,28 @@ async function fetchDeviceCustomRules(
         qs += `&client_checksum=${encodeURIComponent(meta.checksum)}`;
     }
 
+    let res: Response;
     try {
-        const res = await fetch(`${API_URL}/sync/custom/device${qs}`, {
+        res = await fetch(`${API_URL}/sync/custom/device${qs}`, {
             headers: { 'x-api-key': API_KEY, Authorization: `Bearer ${token}` },
         });
-        if (res.ok) {
-            const body = await res.json();
-            return { kind: 'ok', response: body.data ?? body };
-        }
-        const msg = (await readError(res, '')).toLowerCase();
-        if (res.status === 403 && msg.includes('pendiente')) return { kind: 'state', state: 'pending' };
-        return { kind: 'state', state: 'unlinked' }; // token inválido, revocado o desvinculado
     } catch {
         return { kind: 'offline' };
     }
+
+    if (res.ok) {
+        const body = await res.json().catch(() => null);
+        const response = body?.data ?? body;
+        if (!response?.status) {
+            return { kind: 'error', status: res.status, message: 'Respuesta inválida del servidor' };
+        }
+        return { kind: 'ok', response };
+    }
+    return classifyDeviceSyncError(res.status, await readError(res, ''));
 }
 
-// Operaciones autenticadas con device_token + device_uuid (dispositivo protegido)
 export const deviceApi = {
     fetchCustomRules: fetchDeviceCustomRules,
-
-    /**
-     * Consulta el estado real del vínculo contra el backend. No existe aún un endpoint
-     * dedicado, así que se deduce de GET /sync/custom/device (ver fetchDeviceCustomRules).
-     * Devuelve null si no hay token guardado (nunca se vinculó).
-     */
-    getLinkState: async (): Promise<DeviceLinkState | null> => {
-        if (!(await deviceSession.getToken())) return null;
-        const result = await fetchDeviceCustomRules();
-        if (result.kind === 'ok') return 'linked';
-        if (result.kind === 'offline') return 'offline';
-        return result.state;
-    },
 
     /**
      * POST /events: el protegido registra un evento. Requiere device_token y estado 'linked'.

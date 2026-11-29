@@ -26,7 +26,7 @@ export default function ProtectionSimulatorScreen({
     const [custom, setCustom] = useState<DeviceRulesCache | null>(null);
     const [linkState, setLinkState] = useState<DeviceLinkState | null>(null);
     const [syncing, setSyncing] = useState(false);
-    const [syncError, setSyncError] = useState<string | null>(null);
+    const [syncMessages, setSyncMessages] = useState<string[]>([]);
 
     const [evaluation, setEvaluation] = useState<DomainEvaluation | null>(null);
     const [registering, setRegistering] = useState(false);
@@ -34,13 +34,15 @@ export default function ProtectionSimulatorScreen({
 
     const sync = useCallback(async () => {
         setSyncing(true);
-        setSyncError(null);
+        setSyncMessages([]);
         try {
             const outcome = await syncAllRules();
             setSystem(outcome.system);
             setCustom(outcome.custom);
             setLinkState(outcome.state);
-            setSyncError(outcome.error);
+            setSyncMessages(
+                [outcome.problem?.message, outcome.systemError].filter((m): m is string => !!m)
+            );
         } finally {
             setSyncing(false);
         }
@@ -120,10 +122,11 @@ export default function ProtectionSimulatorScreen({
                 <Text style={styles.note}>
                     Última actualización: {formatDateTime(custom?.updatedAt ?? system?.updatedAt)}
                 </Text>
-                {syncError ? <Text style={styles.warning}>{syncError}</Text> : null}
-                {linkState === 'offline' ? (
-                    <Text style={styles.warning}>Sin conexión: se usan las últimas reglas guardadas.</Text>
-                ) : null}
+                {syncMessages.map(message => (
+                    <Text key={message} style={styles.warning}>
+                        {message}
+                    </Text>
+                ))}
                 {linkState === 'pending' || linkState === 'unlinked' ? (
                     <Text style={styles.warning}>
                         Este dispositivo no está vinculado activamente: no se pueden registrar eventos.
