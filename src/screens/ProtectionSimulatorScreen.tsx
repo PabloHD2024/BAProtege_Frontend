@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ArrowLeft, Ban, Globe2, Lock, ShieldCheck } from 'lucide-react-native';
 import Button from '../components/Button';
-import TextField from '../components/TextField';
 import { FigmaScreen, PageTitle, SurfaceCard, FIGMA_COLORS } from '../components';
-import { deviceApi, type DeviceLinkState, type ReportedEvent } from '../services/api';
+import { deviceApi, type DeviceLinkState } from '../services/api';
 import {
     getCachedDeviceRules,
     getCachedSystemRules,
@@ -11,26 +11,89 @@ import {
     type DeviceRulesCache,
     type SystemRulesCache,
 } from '../services/rulesSync';
-import { evaluateDomain, type DomainEvaluation } from '../utils/protection';
+import {
+    describeRegistration,
+    evaluateDomain,
+    originLabel,
+    type DomainEvaluation,
+    type EventRegistration,
+} from '../utils/protection';
 import { formatDateTime } from '../utils/format';
-import { notify } from '../utils/notify';
 import type { AppScreenProps } from '../navigation/types';
 
-const SOURCE_LABEL = { system: 'Lista general', custom: 'Lista personalizada' } as const;
+type Phase =
+    | { name: 'browse' }
+    | { name: 'result'; evaluation: DomainEvaluation; registration: EventRegistration };
+
+/** Barra de dirección (editable en la pantalla de navegación, solo lectura en el resultado). */
+function AddressBar({
+    value,
+    onChangeText,
+    onSubmit,
+    readOnly = false,
+}: {
+    value: string;
+    onChangeText?: (text: string) => void;
+    onSubmit?: () => void;
+    readOnly?: boolean;
+}) {
+    return (
+        <View style={styles.addressBar}>
+            <Lock color={FIGMA_COLORS.muted} size={15} />
+            <TextInput
+                accessibilityLabel="Barra de dirección"
+                autoCapitalize="none"
+                autoCorrect={false}
+                editable={!readOnly}
+                keyboardType="url"
+                onChangeText={onChangeText}
+                onSubmitEditing={onSubmit}
+                placeholder="example.com"
+                placeholderTextColor={FIGMA_COLORS.muted}
+                returnKeyType="go"
+                style={[styles.addressInput, Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null]}
+                value={value}
+            />
+        </View>
+    );
+}
+
+/** Ventana de navegador ilustrada con el símbolo del resultado. */
+function BrowserIllustration({ kind }: { kind: 'blocked' | 'allowed' }) {
+    const blocked = kind === 'blocked';
+    return (
+        <View style={styles.window}>
+            <View style={styles.windowBar}>
+                <View style={styles.dot} />
+                <View style={styles.dot} />
+                <View style={styles.dot} />
+            </View>
+            <View style={styles.windowBody}>
+                <View style={[styles.badge, blocked ? styles.badgeBlocked : styles.badgeAllowed]}>
+                    {blocked ? (
+                        <Ban color={FIGMA_COLORS.danger} size={44} strokeWidth={2.2} />
+                    ) : (
+                        <ShieldCheck color={FIGMA_COLORS.positive} size={44} strokeWidth={2.2} />
+                    )}
+                </View>
+            </View>
+        </View>
+    );
+}
 
 export default function ProtectionSimulatorScreen({
     navigation,
 }: AppScreenProps<'ProtectionSimulator'>) {
-    const [domain, setDomain] = useState('');
+    const [address, setAddress] = useState('');
+    const [inputError, setInputError] = useState<string | null>(null);
     const [system, setSystem] = useState<SystemRulesCache | null>(null);
     const [custom, setCustom] = useState<DeviceRulesCache | null>(null);
     const [linkState, setLinkState] = useState<DeviceLinkState | null>(null);
     const [syncing, setSyncing] = useState(false);
     const [syncMessages, setSyncMessages] = useState<string[]>([]);
-
-    const [evaluation, setEvaluation] = useState<DomainEvaluation | null>(null);
-    const [registering, setRegistering] = useState(false);
-    const [registered, setRegistered] = useState<ReportedEvent | null>(null);
+    const [phase, setPhase] = useState<Phase>({ name: 'browse' });
+    // Identifica la simulación en curso: un registro que termina tarde no pisa una simulación nueva
+    const runId = useRef(0);
 
     const sync = useCallback(async () => {
         setSyncing(true);
@@ -49,64 +112,175 @@ export default function ProtectionSimulatorScreen({
     }, []);
 
     useEffect(() => {
-        // Muestra primero lo guardado y después actualiza contra el backend
+        // Muestra primero lo guardado y después actualiza contra el backend.
+        // Lo guardado solo se aplica si todavía no llegaron datos más recientes de la sincronización.
         Promise.all([getCachedSystemRules(), getCachedDeviceRules()]).then(([s, c]) => {
-            setSystem(s);
-            setCustom(c);
+            setSystem(current => current ?? s);
+            setCustom(current => current ?? c);
         });
         sync();
+        return () => {
+            runId.current += 1;
+        };
     }, [sync]);
 
     const hasRules = system !== null || custom !== null;
-    const canRegister = linkState === 'linked' && evaluation !== null && !evaluation.error;
 
-    const resetResult = () => {
-        setEvaluation(null);
-        setRegistered(null);
-    };
-
-    const handleEvaluate = () => {
-        setRegistered(null);
-        setEvaluation(evaluateDomain(domain, system, custom));
-    };
-
-    const handleRegister = async () => {
-        if (!evaluation || evaluation.error) return;
-        setRegistering(true);
-        try {
-            // Se envía el dominio normalizado; el backend lo clasifica con sus propias listas
-            setRegistered(
-                await deviceApi.reportEvent({ event_type: 'domain', value: evaluation.normalized })
-            );
-        } catch (e: any) {
-            notify('No se pudo registrar el evento', e?.message);
-        } finally {
-            setRegistering(false);
+    const skipReason = (): string => {
+        if (linkState === 'pending') {
+            return 'La desvinculación de este dispositivo está pendiente: no se registró ningún evento.';
         }
+        if (linkState === 'unlinked') {
+            return 'Este dispositivo no está vinculado: no se registró ningún evento.';
+        }
+        return 'No se pudo verificar el vínculo del dispositivo: no se registró ningún evento.';
     };
 
-    // ¿La clasificación del backend coincide con la evaluación local?
-    const backendBlocked =
-        registered !== null && (registered.action === 'block' || registered.action === 'alert');
-    const consistent = registered !== null && evaluation !== null && backendBlocked === evaluation.matched;
+    // "Ingresar": evalúa con las reglas locales y registra el evento de prueba en el backend
+    const enter = () => {
+        const evaluation = evaluateDomain(address, system, custom);
+        if (evaluation.error) {
+            setInputError(evaluation.error);
+            return;
+        }
+        setInputError(null);
 
+        const id = ++runId.current;
+        if (linkState !== 'linked') {
+            setPhase({ name: 'result', evaluation, registration: { status: 'skipped', reason: skipReason() } });
+            return;
+        }
+
+        setPhase({ name: 'result', evaluation, registration: { status: 'registering' } });
+        const update = (registration: EventRegistration) => {
+            if (runId.current !== id) return;
+            setPhase(current => (current.name === 'result' ? { ...current, registration } : current));
+        };
+        // Se envía el dominio normalizado; el backend lo clasifica con sus propias listas
+        deviceApi
+            .reportEvent({ event_type: 'domain', value: evaluation.normalized })
+            .then(event => update({ status: 'ok', event }))
+            .catch(e => update({ status: 'error', message: e?.message || 'error desconocido' }));
+    };
+
+    const backToBrowser = (clear: boolean) => {
+        runId.current += 1;
+        if (clear) setAddress('');
+        setPhase({ name: 'browse' });
+    };
+
+    // ---------------------------------------------------------------- resultado
+    if (phase.name === 'result') {
+        const { evaluation, registration } = phase;
+        const blocked = evaluation.matched;
+        const view = describeRegistration(blocked, registration);
+        const toneColor =
+            view.tone === 'success'
+                ? FIGMA_COLORS.positive
+                : view.tone === 'warning'
+                    ? FIGMA_COLORS.warning
+                    : FIGMA_COLORS.muted;
+
+        return (
+            <FigmaScreen onBack={() => backToBrowser(false)}>
+                <View style={styles.navRow}>
+                    <TouchableOpacity
+                        accessibilityLabel="Volver"
+                        accessibilityRole="button"
+                        onPress={() => backToBrowser(false)}
+                        style={styles.navBack}
+                    >
+                        <ArrowLeft color={FIGMA_COLORS.primary} size={20} />
+                    </TouchableOpacity>
+                    <View style={styles.flex}>
+                        <AddressBar readOnly value={evaluation.normalized} />
+                    </View>
+                </View>
+
+                <BrowserIllustration kind={blocked ? 'blocked' : 'allowed'} />
+
+                <Text style={[styles.resultTitle, { color: blocked ? FIGMA_COLORS.danger : FIGMA_COLORS.positive }]}>
+                    {blocked ? 'Sitio bloqueado' : 'Sitio no restringido'}
+                </Text>
+                <Text style={styles.resultText}>
+                    {blocked
+                        ? 'Este contenido fue restringido por la configuración del responsable.'
+                        : 'Este dominio no coincide con ninguna regla activa. No se aplica ninguna restricción ni se genera una alerta de bloqueo.'}
+                </Text>
+
+                <SurfaceCard style={styles.infoCard}>
+                    <View style={styles.row}>
+                        <Text style={styles.label}>{blocked ? 'Dominio bloqueado' : 'Dominio evaluado'}</Text>
+                        <Text style={styles.value}>{evaluation.normalized}</Text>
+                    </View>
+                    <View style={styles.row}>
+                        <Text style={styles.label}>{blocked ? 'Origen de la regla' : 'Reglas evaluadas'}</Text>
+                        <Text style={styles.value}>
+                            {blocked ? originLabel(evaluation.matches) : 'Lista general y personalizada'}
+                        </Text>
+                    </View>
+                </SurfaceCard>
+
+                <View style={[styles.notice, { borderColor: toneColor }]}>
+                    {view.confirmed ? <Text style={[styles.noticeTitle, { color: toneColor }]}>Confirmado por el backend</Text> : null}
+                    {view.inconsistent ? <Text style={[styles.noticeTitle, { color: toneColor }]}>Inconsistencia detectada</Text> : null}
+                    {view.messages.map(message => (
+                        <Text key={message} style={styles.noticeText}>
+                            {message}
+                        </Text>
+                    ))}
+                </View>
+
+                <Text style={styles.simNote}>
+                    Simulación web: no se abrió el sitio ni se interceptó la navegación real del dispositivo.
+                </Text>
+
+                <View style={styles.actions}>
+                    <Button label="Entendido" onPress={() => backToBrowser(true)} />
+                    <Button label="Volver" variant="outline" onPress={() => backToBrowser(false)} />
+                </View>
+            </FigmaScreen>
+        );
+    }
+
+    // --------------------------------------------------------------- navegación
     return (
         <FigmaScreen onBack={() => navigation.goBack()}>
             <PageTitle
-                title="Simulador de protección"
-                subtitle="Probá cómo se evaluaría un dominio con las reglas sincronizadas."
+                title="Simulación de navegación"
+                subtitle="Ingresá un sitio para simular el acceso desde el dispositivo protegido"
             />
 
-            <SurfaceCard style={styles.banner}>
-                <Text style={styles.bannerTitle}>Simulación web</Text>
-                <Text style={styles.bannerText}>
-                    Esta pantalla evalúa el dominio contra las reglas descargadas y registra un evento
-                    de prueba. No bloquea tráfico real del dispositivo Android.
+            <SurfaceCard>
+                <View style={styles.cardHeader}>
+                    <Globe2 color={FIGMA_COLORS.primary} size={18} />
+                    <Text style={styles.cardTitle}>Navegador simulado</Text>
+                </View>
+                <AddressBar
+                    value={address}
+                    onChangeText={text => {
+                        setAddress(text);
+                        if (inputError) setInputError(null);
+                    }}
+                    onSubmit={() => {
+                        if (address.trim() && hasRules && !syncing) enter();
+                    }}
+                />
+                {inputError ? <Text style={styles.error}>{inputError}</Text> : null}
+                <View style={styles.gap}>
+                    <Button label="Ingresar" disabled={!address.trim() || !hasRules || syncing} onPress={enter} />
+                </View>
+                <Text style={styles.simNote}>
+                    Simulación web: no se abre el sitio ni se intercepta la navegación real. Solo se evalúa el
+                    dominio con las reglas sincronizadas.
                 </Text>
+                {!hasRules && !syncing ? (
+                    <Text style={styles.warning}>Sincronizá las reglas antes de ingresar un sitio.</Text>
+                ) : null}
             </SurfaceCard>
 
-            <SurfaceCard>
-                <Text style={styles.cardTitle}>Reglas utilizadas</Text>
+            <SurfaceCard style={styles.rulesCard}>
+                <Text style={styles.cardTitle}>Reglas sincronizadas</Text>
                 <View style={styles.row}>
                     <Text style={styles.label}>Lista general</Text>
                     <Text style={styles.value}>
@@ -129,7 +303,7 @@ export default function ProtectionSimulatorScreen({
                 ))}
                 {linkState === 'pending' || linkState === 'unlinked' ? (
                     <Text style={styles.warning}>
-                        Este dispositivo no está vinculado activamente: no se pueden registrar eventos.
+                        Este dispositivo no está vinculado activamente: no se podrán registrar eventos.
                     </Text>
                 ) : null}
                 <View style={styles.gap}>
@@ -140,117 +314,91 @@ export default function ProtectionSimulatorScreen({
                         onPress={sync}
                     />
                 </View>
+                <Text style={styles.note}>
+                    Tipos de reglas: esta demostración simula únicamente dominios con coincidencia exacta. Las
+                    palabras clave y las expresiones regulares se guardan y sincronizan, pero todavía no se
+                    evalúan acá.
+                </Text>
             </SurfaceCard>
-
-            <View style={styles.form}>
-                <TextField
-                    label="Dominio a evaluar"
-                    placeholder="sitio.com"
-                    value={domain}
-                    autoCapitalize="none"
-                    onChangeText={t => {
-                        setDomain(t);
-                        resetResult();
-                    }}
-                />
-                <Button
-                    label="Evaluar"
-                    disabled={!domain.trim() || !hasRules}
-                    onPress={handleEvaluate}
-                />
-                {!hasRules && !syncing ? (
-                    <Text style={styles.warning}>Sincronizá las reglas antes de evaluar un dominio.</Text>
-                ) : null}
-            </View>
-
-            {evaluation ? (
-                <SurfaceCard style={styles.result}>
-                    {evaluation.error ? (
-                        <Text style={styles.error}>{evaluation.error}</Text>
-                    ) : (
-                        <>
-                            <Text
-                                style={[
-                                    styles.verdict,
-                                    { color: evaluation.matched ? FIGMA_COLORS.danger : FIGMA_COLORS.positive },
-                                ]}
-                            >
-                                {evaluation.matched
-                                    ? 'Coincide con una regla de bloqueo'
-                                    : 'Sin coincidencia con las reglas'}
-                            </Text>
-                            <Text style={styles.note}>Valor evaluado: {evaluation.normalized}</Text>
-                            {evaluation.matches.map(m => (
-                                <Text key={m.source} style={styles.match}>
-                                    Regla: dominio “{m.value}” · {SOURCE_LABEL[m.source]}
-                                </Text>
-                            ))}
-                            {!evaluation.matched ? (
-                                <Text style={styles.note}>
-                                    La coincidencia es exacta, igual que en el backend: un subdominio distinto
-                                    no coincide.
-                                </Text>
-                            ) : null}
-                            <View style={styles.gap}>
-                                <Button
-                                    label={registering ? 'Registrando...' : 'Registrar evento de prueba'}
-                                    disabled={!canRegister || registering || registered !== null}
-                                    onPress={handleRegister}
-                                />
-                            </View>
-                        </>
-                    )}
-                </SurfaceCard>
-            ) : null}
-
-            {registered ? (
-                <SurfaceCard style={styles.result}>
-                    <Text style={styles.cardTitle}>Evento registrado en el backend</Text>
-                    <View style={styles.row}>
-                        <Text style={styles.label}>Clasificación</Text>
-                        <Text style={styles.value}>
-                            {registered.action
-                                ? `${registered.category ?? 'Sin categoría'} · ${registered.action}`
-                                : 'Sin regla coincidente'}
-                        </Text>
-                    </View>
-                    <View style={styles.row}>
-                        <Text style={styles.label}>Alerta generada</Text>
-                        <Text style={styles.value}>{registered.alert_generated ? 'Sí' : 'No'}</Text>
-                    </View>
-                    <View style={styles.row}>
-                        <Text style={styles.label}>Fecha</Text>
-                        <Text style={styles.value}>{formatDateTime(registered.event_time)}</Text>
-                    </View>
-                    <Text style={consistent ? styles.okNote : styles.warning}>
-                        {consistent
-                            ? 'La clasificación del backend coincide con la evaluación local.'
-                            : 'El backend clasificó distinto que la evaluación local. Actualizá las reglas y volvé a probar.'}
-                    </Text>
-                    <Text style={styles.note}>
-                        El responsable podrá ver este evento en su historial.
-                    </Text>
-                </SurfaceCard>
-            ) : null}
         </FigmaScreen>
     );
 }
 
 const styles = StyleSheet.create({
-    banner: { backgroundColor: FIGMA_COLORS.softPurple, marginBottom: 14 },
-    bannerTitle: { color: FIGMA_COLORS.primary, fontSize: 14, fontWeight: '700', marginBottom: 4 },
-    bannerText: { color: FIGMA_COLORS.text, fontSize: 13, lineHeight: 19 },
-    cardTitle: { color: FIGMA_COLORS.text, fontSize: 15, fontWeight: '700', marginBottom: 8 },
-    row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 5 },
-    label: { color: FIGMA_COLORS.muted, fontSize: 13 },
-    value: { color: FIGMA_COLORS.text, fontSize: 13, fontWeight: '600', flexShrink: 1, textAlign: 'right' },
-    note: { color: FIGMA_COLORS.muted, fontSize: 12, lineHeight: 18, marginTop: 8 },
-    okNote: { color: FIGMA_COLORS.positive, fontSize: 12, lineHeight: 18, marginTop: 8 },
-    warning: { color: FIGMA_COLORS.warning, fontSize: 12, lineHeight: 18, marginTop: 8 },
-    error: { color: FIGMA_COLORS.danger, fontSize: 13 },
+    flex: { flex: 1 },
     gap: { marginTop: 12 },
-    form: { gap: 10, marginTop: 16, marginBottom: 14 },
-    result: { marginBottom: 14 },
-    verdict: { fontSize: 16, fontWeight: '700' },
-    match: { color: FIGMA_COLORS.text, fontSize: 13, marginTop: 8 },
+    cardHeader: { alignItems: 'center', flexDirection: 'row', gap: 8, marginBottom: 12 },
+    cardTitle: { color: FIGMA_COLORS.text, fontSize: 15, fontWeight: '700' },
+    rulesCard: { marginTop: 14 },
+    addressBar: {
+        alignItems: 'center',
+        backgroundColor: FIGMA_COLORS.background,
+        borderColor: FIGMA_COLORS.border,
+        borderRadius: 24,
+        borderWidth: 1,
+        flexDirection: 'row',
+        gap: 8,
+        height: 46,
+        paddingHorizontal: 14,
+    },
+    addressInput: { color: FIGMA_COLORS.text, flex: 1, fontSize: 14, height: 44 },
+    navRow: { alignItems: 'center', flexDirection: 'row', gap: 10, marginBottom: 16 },
+    navBack: {
+        alignItems: 'center',
+        backgroundColor: FIGMA_COLORS.softPurple,
+        borderRadius: 20,
+        height: 40,
+        justifyContent: 'center',
+        width: 40,
+    },
+    window: {
+        backgroundColor: FIGMA_COLORS.surface,
+        borderColor: FIGMA_COLORS.border,
+        borderRadius: 16,
+        borderWidth: 1,
+        marginBottom: 18,
+        overflow: 'hidden',
+    },
+    windowBar: {
+        alignItems: 'center',
+        backgroundColor: FIGMA_COLORS.background,
+        borderBottomColor: FIGMA_COLORS.border,
+        borderBottomWidth: 1,
+        flexDirection: 'row',
+        gap: 6,
+        height: 30,
+        paddingHorizontal: 12,
+    },
+    dot: { backgroundColor: FIGMA_COLORS.border, borderRadius: 4, height: 8, width: 8 },
+    windowBody: { alignItems: 'center', justifyContent: 'center', paddingVertical: 32 },
+    badge: { alignItems: 'center', borderRadius: 48, height: 96, justifyContent: 'center', width: 96 },
+    badgeBlocked: { backgroundColor: FIGMA_COLORS.softPurple },
+    badgeAllowed: { backgroundColor: FIGMA_COLORS.positiveSoft },
+    resultTitle: { fontSize: 26, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
+    resultText: {
+        color: FIGMA_COLORS.muted,
+        fontSize: 14,
+        lineHeight: 21,
+        marginBottom: 16,
+        textAlign: 'center',
+    },
+    infoCard: { marginBottom: 12 },
+    row: { flexDirection: 'row', gap: 12, justifyContent: 'space-between', paddingVertical: 6 },
+    label: { color: FIGMA_COLORS.muted, fontSize: 13 },
+    value: { color: FIGMA_COLORS.text, flexShrink: 1, fontSize: 13, fontWeight: '600', textAlign: 'right' },
+    notice: {
+        backgroundColor: FIGMA_COLORS.surface,
+        borderLeftWidth: 4,
+        borderRadius: 12,
+        gap: 4,
+        marginBottom: 10,
+        padding: 12,
+    },
+    noticeTitle: { fontSize: 12, fontWeight: '800', textTransform: 'uppercase' },
+    noticeText: { color: FIGMA_COLORS.text, fontSize: 13, lineHeight: 19 },
+    simNote: { color: FIGMA_COLORS.muted, fontSize: 12, lineHeight: 18, marginTop: 12 },
+    note: { color: FIGMA_COLORS.muted, fontSize: 12, lineHeight: 18, marginTop: 10 },
+    warning: { color: FIGMA_COLORS.warning, fontSize: 12, lineHeight: 18, marginTop: 8 },
+    error: { color: FIGMA_COLORS.danger, fontSize: 12, marginTop: 8 },
+    actions: { gap: 10, marginTop: 16 },
 });

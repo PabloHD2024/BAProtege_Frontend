@@ -137,6 +137,13 @@ export default function BlacklistScreen({ navigation }: AppScreenProps<'Blacklis
         ))}
       </View>
 
+      {ruleType === 'keyword' ? (
+        <Text style={styles.hint}>
+          Las palabras clave se guardan y se sincronizan, pero la demostración web todavía solo simula
+          dominios.
+        </Text>
+      ) : null}
+
       <View style={styles.inputRow}>
         <View style={styles.inputWrap}>
           <TextField
@@ -230,6 +237,12 @@ export default function BlacklistScreen({ navigation }: AppScreenProps<'Blacklis
 }
 
 const styles = StyleSheet.create({
+  hint: {
+    color: FIGMA_COLORS.muted,
+    fontSize: 12,
+    lineHeight: 18,
+    marginBottom: 12,
+  },
   typeRow: {
     flexDirection: 'row',
     gap: 8,

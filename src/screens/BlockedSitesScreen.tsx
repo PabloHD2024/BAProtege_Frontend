@@ -78,6 +78,10 @@ export default function BlockedSitesScreen({
           {rules.checksum.slice(0, 8)}
         </Text>
       ) : null}
+      <Text style={styles.meta}>
+        La simulación web evalúa solo dominios (coincidencia exacta). Las palabras clave y expresiones
+        regulares todavía no se simulan.
+      </Text>
       {error ? (
         <Text style={styles.error}>
           {error}
