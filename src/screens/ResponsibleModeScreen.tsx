@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text } from 'react-native';
 import { ListChecks, ShieldBan, Smartphone } from 'lucide-react-native';
 import ActionTile from '../components/ActionTile';
+import NotificationBell from '../components/NotificationBell';
 import ResponsibleTabs from '../components/ResponsibleTabs';
 import { FigmaScreen, FIGMA_COLORS } from '../components';
 import type { AppScreenProps } from '../navigation/types';
@@ -12,6 +13,7 @@ export default function ResponsibleModeScreen({
     return (
         <FigmaScreen
             footer={<ResponsibleTabs active="home" navigation={navigation} />}
+            headerRight={<NotificationBell active="home" navigation={navigation} />}
         >
             <Text style={styles.title}>Modo Responsable</Text>
             <ActionTile

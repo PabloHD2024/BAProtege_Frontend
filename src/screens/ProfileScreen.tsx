@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Bell, ChevronRight, CircleUserRound, History, LogOut, Shield, } from 'lucide-react-native';
 import { FigmaScreen, FIGMA_COLORS, PageTitle, SurfaceCard, } from '../components/FigmaScreen';
+import NotificationBell from '../components/NotificationBell';
 import ResponsibleTabs from '../components/ResponsibleTabs';
+import { resetAlerts } from '../services/alertsStore';
 import type { AppScreenProps } from '../navigation/types';
 import { tokenStorage } from '../services/tokenStorage';
 
@@ -32,6 +34,7 @@ export default function ProfileScreen({ navigation }: AppScreenProps<'Profile'>)
 
   const handleSignOut = async () => {
     await tokenStorage.clearAll();
+    resetAlerts(); // no se conservan alertas de la cuenta que cerró sesión
     navigation.reset({ index: 0, routes: [{ name: 'Welcome' }] });
   };
 
@@ -41,7 +44,10 @@ export default function ProfileScreen({ navigation }: AppScreenProps<'Profile'>)
   const displayEmail = loading ? '' : user?.email ?? '';
 
   return (
-    <FigmaScreen footer={<ResponsibleTabs active="profile" navigation={navigation} />}>
+    <FigmaScreen
+      footer={<ResponsibleTabs active="profile" navigation={navigation} />}
+      headerRight={<NotificationBell active="profile" navigation={navigation} />}
+    >
       <PageTitle title="Mi perfil" subtitle="Gestioná tu cuenta y preferencias." />
       <SurfaceCard style={styles.profileCard}>
         <View style={styles.avatar}>

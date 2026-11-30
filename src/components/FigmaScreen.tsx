@@ -32,6 +32,8 @@ type FigmaScreenProps = {
   children: ReactNode;
   onBack?: () => void;
   footer?: ReactNode;
+  /** Contenido a la derecha del encabezado (por ejemplo, la campanita de notificaciones). */
+  headerRight?: ReactNode;
   contentContainerStyle?: StyleProp<ViewStyle>;
 };
 
@@ -39,6 +41,7 @@ export function FigmaScreen({
   children,
   onBack,
   footer,
+  headerRight,
   contentContainerStyle,
 }: FigmaScreenProps) {
   return (
@@ -62,7 +65,7 @@ export function FigmaScreen({
             <ShieldCheck color={FIGMA_COLORS.surface} size={21} strokeWidth={2.2} />
             <Text style={styles.brandText}>BA Protege+</Text>
           </View>
-          <View style={styles.backButton} />
+          {headerRight ?? <View style={styles.backButton} />}
         </View>
       </View>
       <ScrollView

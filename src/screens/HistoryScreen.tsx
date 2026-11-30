@@ -10,7 +10,10 @@ import {
   type ProtectionAlert,
   type ProtectionEvent,
 } from '../services/api';
+import NotificationBell from '../components/NotificationBell';
 import ResponsibleTabs from '../components/ResponsibleTabs';
+import { refreshAlerts } from '../services/alertsStore';
+import { EVENT_LABEL, severityMeta } from '../utils/alerts';
 import { formatDateTime } from '../utils/format';
 import { notify } from '../utils/notify';
 import type { AppScreenProps } from '../navigation/types';
@@ -18,23 +21,6 @@ import type { AppScreenProps } from '../navigation/types';
 type Tab = 'events' | 'alerts';
 
 const MAX_ITEMS = 100;
-
-const EVENT_LABEL: Record<string, string> = {
-  domain: 'Acceso a dominio',
-  keyword: 'Palabra clave',
-  regex: 'Patrón bloqueado',
-  uninstall_attempt: 'Intento de desinstalación',
-  app_install_attempt: 'Intento de instalar una app',
-  os_permission_change: 'Cambio de permisos',
-  score_exceeded: 'Umbral de riesgo excedido',
-  custom: 'Evento personalizado',
-};
-
-const SEVERITY: Record<AlertSeverity, { label: string; color: string }> = {
-  critical: { label: 'Crítica', color: FIGMA_COLORS.danger },
-  warning: { label: 'Advertencia', color: FIGMA_COLORS.warning },
-  info: { label: 'Informativa', color: FIGMA_COLORS.primary },
-};
 
 /**
  * Estado a mostrar de un evento. Se decide por la clasificación del backend (`action`),
@@ -93,6 +79,7 @@ export default function HistoryScreen({ navigation }: AppScreenProps<'History'>)
     try {
       await api.markAlertRead(alert.id);
       setAlerts(current => current.map(a => (a.id === alert.id ? { ...a, read: true } : a)));
+      void refreshAlerts(); // la campanita refleja el cambio sin esperar al próximo ciclo
     } catch (e: any) {
       notify('No se pudo marcar la alerta', e?.message);
     } finally {
@@ -101,7 +88,10 @@ export default function HistoryScreen({ navigation }: AppScreenProps<'History'>)
   };
 
   return (
-    <FigmaScreen footer={<ResponsibleTabs active="history" navigation={navigation} />}>
+    <FigmaScreen
+      footer={<ResponsibleTabs active="history" navigation={navigation} />}
+      headerRight={<NotificationBell active="history" navigation={navigation} />}
+    >
       <PageTitle
         title="Historial"
         subtitle="Actividad registrada por los dispositivos protegidos."
@@ -186,7 +176,8 @@ export default function HistoryScreen({ navigation }: AppScreenProps<'History'>)
           <Text style={styles.empty}>No hay alertas. No todos los eventos generan una.</Text>
         ) : (
           alerts.map((item, index) => {
-            const sev = SEVERITY[item.severity] ?? SEVERITY.info;
+            const sevMeta = severityMeta(item.severity);
+            const sev = { label: sevMeta.label, color: FIGMA_COLORS[sevMeta.color] };
             return (
               <View
                 key={item.id}
