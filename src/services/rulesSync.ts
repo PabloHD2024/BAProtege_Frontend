@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { deviceApi, syncApi, type DeviceLinkState } from './api';
+import { deviceApi, syncApi, type DeviceLinkState, type DeviceSyncResponse } from './api';
 import { deviceSession } from './deviceSession';
+import { toRuleEntries, type RuleEntry } from '../utils/rules';
 
 // Las listas pueden ser grandes y no son secretas: AsyncStorage (SecureStore nativo
 // tiene un límite de tamaño muy bajo).
@@ -9,23 +10,31 @@ const DEVICE_KEY = 'lotba_rules_custom_device';
 // Último estado del vínculo confirmado por el backend ('linked' | 'pending')
 const LINK_STATE_KEY = 'lotba_link_state';
 
+/**
+ * Formato de las listas guardadas. La versión 2 guarda cada regla como `{ value, action }`;
+ * la anterior (sin `format`) guardaba solo strings.
+ */
+const CACHE_FORMAT = 2;
+
 export type SystemRulesCache = {
+    format: typeof CACHE_FORMAT;
     version: number;
     checksum: string;
     total: number;
-    domain: string[];
-    keyword: string[];
-    regex: string[];
+    domain: RuleEntry[];
+    keyword: RuleEntry[];
+    regex: RuleEntry[];
     /** Última vez que se verificó/actualizó con éxito contra el backend (ISO, hora local del dispositivo). */
     updatedAt: string;
 };
 
 export type DeviceRulesCache = {
+    format: typeof CACHE_FORMAT;
     timestamp: number;
     checksum: string;
     total: number;
-    domain: string[];
-    keyword: string[];
+    domain: RuleEntry[];
+    keyword: RuleEntry[];
     updatedAt: string;
 };
 
@@ -46,8 +55,50 @@ async function writeJson(key: string, value: unknown): Promise<void> {
     }
 }
 
-export const getCachedSystemRules = () => readJson<SystemRulesCache>(SYSTEM_KEY);
-export const getCachedDeviceRules = () => readJson<DeviceRulesCache>(DEVICE_KEY);
+/**
+ * Migra una lista guardada con el formato anterior (arrays de strings).
+ *
+ * Las reglas se conservan con la acción por defecto de su tipo (como hace el backend cuando
+ * una regla no tiene acción), para seguir protegiendo sin conexión. La versión/timestamp y
+ * el checksum se invalidan: así la próxima sincronización no puede responder UP_TO_DATE y
+ * descarga la lista completa con las acciones reales.
+ */
+function migrateSystem(raw: any): SystemRulesCache | null {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.format === CACHE_FORMAT) return raw as SystemRulesCache;
+    const domain = toRuleEntries(raw.domain, 'domain');
+    const keyword = toRuleEntries(raw.keyword, 'keyword');
+    const regex = toRuleEntries(raw.regex, 'regex');
+    return {
+        format: CACHE_FORMAT,
+        version: -1,
+        checksum: '',
+        total: domain.length + keyword.length + regex.length,
+        domain,
+        keyword,
+        regex,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
+    };
+}
+
+function migrateDevice(raw: any): DeviceRulesCache | null {
+    if (!raw || typeof raw !== 'object') return null;
+    if (raw.format === CACHE_FORMAT) return raw as DeviceRulesCache;
+    const domain = toRuleEntries(raw.domain, 'domain');
+    const keyword = toRuleEntries(raw.keyword, 'keyword');
+    return {
+        format: CACHE_FORMAT,
+        timestamp: 0,
+        checksum: '',
+        total: domain.length + keyword.length,
+        domain,
+        keyword,
+        updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date(0).toISOString(),
+    };
+}
+
+export const getCachedSystemRules = async () => migrateSystem(await readJson<unknown>(SYSTEM_KEY));
+export const getCachedDeviceRules = async () => migrateDevice(await readJson<unknown>(DEVICE_KEY));
 
 /**
  * Borra los datos de sincronización del dispositivo (reglas personalizadas y último estado
@@ -108,13 +159,15 @@ async function storeSystem(
     updatedAt: string
 ): Promise<SystemRulesCache> {
     const d = res.data!;
+    // Si el backend todavía envía strings (despliegue anterior), se asigna la acción por defecto
     const next: SystemRulesCache = {
+        format: CACHE_FORMAT,
         version: res.current_version,
         checksum: res.checksum,
         total: d.total,
-        domain: d.domain ?? [],
-        keyword: d.keyword ?? [],
-        regex: d.regex ?? [],
+        domain: toRuleEntries(d.domain, 'domain'),
+        keyword: toRuleEntries(d.keyword, 'keyword'),
+        regex: toRuleEntries(d.regex, 'regex'),
         updatedAt,
     };
     await writeJson(SYSTEM_KEY, next);
@@ -205,16 +258,17 @@ export async function syncDeviceRules(): Promise<DeviceSyncOutcome> {
 }
 
 async function storeDevice(
-    res: { current_timestamp: number; checksum: string; data?: { total: number; domain: string[]; keyword: string[] } },
+    res: DeviceSyncResponse,
     updatedAt: string
 ): Promise<DeviceRulesCache> {
     const d = res.data!;
     const next: DeviceRulesCache = {
+        format: CACHE_FORMAT,
         timestamp: res.current_timestamp,
         checksum: res.checksum,
         total: d.total,
-        domain: d.domain ?? [],
-        keyword: d.keyword ?? [],
+        domain: toRuleEntries(d.domain, 'domain'),
+        keyword: toRuleEntries(d.keyword, 'keyword'),
         updatedAt,
     };
     await writeJson(DEVICE_KEY, next);

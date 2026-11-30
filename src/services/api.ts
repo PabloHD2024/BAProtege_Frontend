@@ -1,7 +1,7 @@
 import { tokenStorage } from './tokenStorage';
 import { deviceSession } from './deviceSession';
 import { getOrCreateDeviceUuid } from './deviceIdentity';
-import type { RuleType } from '../utils/rules';
+import { ACTION_ID, defaultAction, parseAction, type RuleAction, type RuleType } from '../utils/rules';
 
 // Asegurate de tener EXPO_PUBLIC_API_URL en tu archivo .env
 const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://10.10.0.181:3000').replace(/\/$/, '');
@@ -11,8 +11,26 @@ export type CustomRule = {
     id: string;
     value: string;
     rule_type: RuleType;
+    /** Acción de la regla (block, alert o log_only). */
+    action: RuleAction;
     created_at?: string;
 };
+
+/** Error HTTP del backend; conserva el código para distinguir validaciones (400) de otros errores. */
+export class ApiError extends Error {
+    constructor(message: string, public readonly status: number) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
+
+/**
+ * El backend rechaza (HTTP 400) una regla personalizada que ya existe en la lista oficial:
+ * "Esa regla ya existe en la lista general del sistema".
+ */
+export function isSystemDuplicateError(e: unknown): boolean {
+    return e instanceof ApiError && e.status === 400 && /lista general/i.test(e.message);
+}
 
 export type DeviceStatus = 'linked' | 'pending' | 'unlinked';
 
@@ -28,7 +46,10 @@ export type Device = {
     creation_time?: string;
 };
 
-/** Evento tal como lo devuelve GET /events. `action` es la clasificación del backend (block, alert...). */
+/**
+ * Evento tal como lo devuelve GET /events. `action` es la clasificación del backend:
+ * la acción de la regla que coincidió (block, alert, log_only) o null si no coincidió ninguna.
+ */
 export type ProtectionEvent = {
     id: string;
     id_device: string;
@@ -37,7 +58,7 @@ export type ProtectionEvent = {
     event_type: string;
     value: string;
     category: string | null;
-    action: string | null;
+    action: RuleAction | null;
     event_time: string;
     es_critico: boolean;
 };
@@ -57,18 +78,24 @@ export type ProtectionAlert = {
     alert_time: string;
 };
 
-/** Respuesta de POST /events (campo `event`). */
+/** Respuesta de POST /events (campo `event`). `alert_generated` indica si se creó una alerta. */
 export type ReportedEvent = {
     id: string;
     event_type: string;
     value: string;
     category: string | null;
-    action: string | null;
+    action: RuleAction | null;
     event_time: string;
     alert_generated: boolean;
 };
 
 export type SyncStatus = 'UP_TO_DATE' | 'RESET';
+
+/**
+ * Regla tal como llega en la sincronización: `{ value, action }`.
+ * El backend anterior enviaba solo el valor (string); se acepta para no romper durante el despliegue.
+ */
+export type SyncedRule = { value: string; action?: string } | string;
 
 /** Respuesta de GET /sync/system (versión + checksum para saber si hay que actualizar). */
 export type SystemSyncResponse = {
@@ -77,9 +104,9 @@ export type SystemSyncResponse = {
     checksum: string;
     data?: {
         total: number;
-        domain: string[];
-        keyword: string[];
-        regex: string[];
+        domain: SyncedRule[];
+        keyword: SyncedRule[];
+        regex: SyncedRule[];
         syncedAt: string;
     };
 };
@@ -91,8 +118,8 @@ export type DeviceSyncResponse = {
     checksum: string;
     data?: {
         total: number;
-        domain: string[];
-        keyword: string[];
+        domain: SyncedRule[];
+        keyword: SyncedRule[];
         syncedAt: string;
     };
 };
@@ -118,9 +145,21 @@ type RawCustomRule = {
     id: string;
     value: string;
     rule_type: RuleType;
+    action?: string;
+    action_id?: number | string;
     creation_time?: string;
     created_at?: string;
 };
+
+function toCustomRule(r: RawCustomRule, type: RuleType = r.rule_type): CustomRule {
+    return {
+        id: r.id,
+        value: r.value,
+        rule_type: type,
+        action: parseAction(r.action, r.action_id) ?? defaultAction(type),
+        created_at: r.creation_time ?? r.created_at,
+    };
+}
 
 type LoginResponse = {
     JWT: string;
@@ -134,39 +173,17 @@ function extractRules(payload: any): CustomRule[] {
 
     // Caso A: array directo
     if (Array.isArray(data)) {
-        return data.map((r: RawCustomRule) => ({
-            id: r.id,
-            value: r.value,
-            rule_type: r.rule_type,
-            created_at: r.creation_time ?? r.created_at,
-        }));
+        return data.map((r: RawCustomRule) => toCustomRule(r));
     }
 
     // Caso B: { total, domain: [], keyword: [], updatedAt }
     const rules: CustomRule[] = [];
-
     if (Array.isArray(data.domain)) {
-        data.domain.forEach((r: RawCustomRule) => {
-            rules.push({
-                id: r.id,
-                value: r.value,
-                rule_type: 'domain',
-                created_at: r.creation_time ?? r.created_at,
-            });
-        });
+        data.domain.forEach((r: RawCustomRule) => rules.push(toCustomRule(r, 'domain')));
     }
-
     if (Array.isArray(data.keyword)) {
-        data.keyword.forEach((r: RawCustomRule) => {
-            rules.push({
-                id: r.id,
-                value: r.value,
-                rule_type: 'keyword',
-                created_at: r.creation_time ?? r.created_at,
-            });
-        });
+        data.keyword.forEach((r: RawCustomRule) => rules.push(toCustomRule(r, 'keyword')));
     }
-
     return rules;
 }
 
@@ -288,7 +305,7 @@ async function fetchWithAuth(endpoint: string, options: RequestInit = {}, _retry
 
     if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        throw new Error(errorData.error || errorData.message || 'Error en la petición');
+        throw new ApiError(errorData.error || errorData.message || 'Error en la petición', response.status);
     }
 
     if (response.status === 204) return null;
@@ -303,36 +320,29 @@ export const api = {
         return extractRules(res);
     },
 
-    addCustomRule: async (value: string, ruleType: RuleType = 'domain'): Promise<CustomRule> => {
+    /** Crea (o reactiva) una regla. Envía `action_id` para que el backend guarde la acción elegida. */
+    addCustomRule: async (value: string, ruleType: RuleType, action: RuleAction): Promise<CustomRule> => {
         const res = await fetchWithAuth('/sync/custom/user', {
             method: 'POST',
-            body: JSON.stringify({ value, rule_type: ruleType }),
+            body: JSON.stringify({ value, rule_type: ruleType, action_id: ACTION_ID[action] }),
         });
+        // La respuesta del alta no incluye el id: la pantalla vuelve a leer la lista
         const rule = res?.data ?? res;
-        return {
-            id: rule.id,
-            value: rule.value,
-            rule_type: rule.rule_type,
-            created_at: rule.creation_time ?? rule.created_at,
-        };
+        return toCustomRule(rule, rule?.rule_type ?? ruleType);
     },
 
     updateCustomRule: async (
         ruleId: string,
         value: string,
-        ruleType: RuleType
+        ruleType: RuleType,
+        action: RuleAction
     ): Promise<CustomRule> => {
         const res = await fetchWithAuth(`/sync/custom/user/${ruleId}`, {
             method: 'PUT',
-            body: JSON.stringify({ value, rule_type: ruleType }),
+            body: JSON.stringify({ value, rule_type: ruleType, action_id: ACTION_ID[action] }),
         });
         const rule = res?.data ?? res;
-        return {
-            id: rule.id,
-            value: rule.value,
-            rule_type: rule.rule_type,
-            created_at: rule.creation_time ?? rule.created_at,
-        };
+        return toCustomRule(rule, rule?.rule_type ?? ruleType);
     },
 
     deleteCustomRule: async (ruleId: string): Promise<void> => {

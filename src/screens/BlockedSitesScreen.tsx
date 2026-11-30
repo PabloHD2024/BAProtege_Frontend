@@ -107,7 +107,7 @@ export default function BlockedSitesScreen({
         <>
           <Text style={styles.sectionTitle}>Ejemplos de la lista</Text>
           <SurfaceCard style={styles.preview}>
-            {rules.domain.slice(0, PREVIEW_COUNT).map((domain, index) => (
+            {rules.domain.slice(0, PREVIEW_COUNT).map(({ value: domain }, index) => (
               <View key={domain} style={[styles.categoryRow, index > 0 && styles.divided]}>
                 <View style={styles.categoryIcon}>
                   <Globe2 color={FIGMA_COLORS.primary} size={17} />

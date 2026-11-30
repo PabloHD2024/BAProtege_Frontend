@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { ArrowLeft, Ban, Globe2, Lock, ShieldCheck } from 'lucide-react-native';
+import { ArrowLeft, Ban, Globe2, Lock, ShieldCheck, TriangleAlert } from 'lucide-react-native';
 import Button from '../components/Button';
 import { FigmaScreen, PageTitle, SurfaceCard, FIGMA_COLORS } from '../components';
 import { deviceApi, type DeviceLinkState } from '../services/api';
@@ -18,6 +18,7 @@ import {
     type DomainEvaluation,
     type EventRegistration,
 } from '../utils/protection';
+import { actionLabel, type RuleAction } from '../utils/rules';
 import { formatDateTime } from '../utils/format';
 import type { AppScreenProps } from '../navigation/types';
 
@@ -58,9 +59,37 @@ function AddressBar({
     );
 }
 
+type ResultKind = 'blocked' | 'warning' | 'allowed';
+
+/** Qué ve el usuario según la acción efectiva de la regla. */
+function resultKind(action: RuleAction | null): ResultKind {
+    if (action === 'block') return 'blocked';
+    if (action === 'alert') return 'warning';
+    // log_only se registra sin bloquear ni avisar; sin coincidencia no hace nada
+    return 'allowed';
+}
+
+const RESULT_COPY: Record<ResultKind | 'logged', { title: string; text: string }> = {
+    blocked: {
+        title: 'Sitio bloqueado',
+        text: 'Este contenido fue restringido por la configuración del responsable.',
+    },
+    warning: {
+        title: 'Sitio con advertencia',
+        text: 'El acceso no se bloqueó, pero este sitio está marcado para avisarle al responsable.',
+    },
+    logged: {
+        title: 'Sitio no restringido',
+        text: 'No se aplica ninguna restricción ni se genera una alerta. El acceso queda registrado en la actividad del dispositivo.',
+    },
+    allowed: {
+        title: 'Sitio no restringido',
+        text: 'Este dominio no coincide con ninguna regla activa. No se aplica ninguna restricción ni se genera una alerta.',
+    },
+};
+
 /** Ventana de navegador ilustrada con el símbolo del resultado. */
-function BrowserIllustration({ kind }: { kind: 'blocked' | 'allowed' }) {
-    const blocked = kind === 'blocked';
+function BrowserIllustration({ kind }: { kind: ResultKind }) {
     return (
         <View style={styles.window}>
             <View style={styles.windowBar}>
@@ -69,9 +98,16 @@ function BrowserIllustration({ kind }: { kind: 'blocked' | 'allowed' }) {
                 <View style={styles.dot} />
             </View>
             <View style={styles.windowBody}>
-                <View style={[styles.badge, blocked ? styles.badgeBlocked : styles.badgeAllowed]}>
-                    {blocked ? (
+                <View
+                    style={[
+                        styles.badge,
+                        kind === 'blocked' ? styles.badgeBlocked : kind === 'warning' ? styles.badgeWarning : styles.badgeAllowed,
+                    ]}
+                >
+                    {kind === 'blocked' ? (
                         <Ban color={FIGMA_COLORS.danger} size={44} strokeWidth={2.2} />
+                    ) : kind === 'warning' ? (
+                        <TriangleAlert color={FIGMA_COLORS.warning} size={44} strokeWidth={2.2} />
                     ) : (
                         <ShieldCheck color={FIGMA_COLORS.positive} size={44} strokeWidth={2.2} />
                     )}
@@ -172,8 +208,12 @@ export default function ProtectionSimulatorScreen({
     // ---------------------------------------------------------------- resultado
     if (phase.name === 'result') {
         const { evaluation, registration } = phase;
-        const blocked = evaluation.matched;
-        const view = describeRegistration(blocked, registration);
+        const kind = resultKind(evaluation.action);
+        const matched = evaluation.action !== null;
+        const copy = RESULT_COPY[evaluation.action === 'log_only' ? 'logged' : kind];
+        const titleColor =
+            kind === 'blocked' ? FIGMA_COLORS.danger : kind === 'warning' ? FIGMA_COLORS.warning : FIGMA_COLORS.positive;
+        const view = describeRegistration(evaluation.action, registration);
         const toneColor =
             view.tone === 'success'
                 ? FIGMA_COLORS.positive
@@ -197,28 +237,35 @@ export default function ProtectionSimulatorScreen({
                     </View>
                 </View>
 
-                <BrowserIllustration kind={blocked ? 'blocked' : 'allowed'} />
+                <BrowserIllustration kind={kind} />
 
-                <Text style={[styles.resultTitle, { color: blocked ? FIGMA_COLORS.danger : FIGMA_COLORS.positive }]}>
-                    {blocked ? 'Sitio bloqueado' : 'Sitio no restringido'}
-                </Text>
-                <Text style={styles.resultText}>
-                    {blocked
-                        ? 'Este contenido fue restringido por la configuración del responsable.'
-                        : 'Este dominio no coincide con ninguna regla activa. No se aplica ninguna restricción ni se genera una alerta de bloqueo.'}
-                </Text>
+                <Text style={[styles.resultTitle, { color: titleColor }]}>{copy.title}</Text>
+                <Text style={styles.resultText}>{copy.text}</Text>
 
                 <SurfaceCard style={styles.infoCard}>
                     <View style={styles.row}>
-                        <Text style={styles.label}>{blocked ? 'Dominio bloqueado' : 'Dominio evaluado'}</Text>
+                        <Text style={styles.label}>{kind === 'blocked' ? 'Dominio bloqueado' : 'Dominio evaluado'}</Text>
                         <Text style={styles.value}>{evaluation.normalized}</Text>
                     </View>
                     <View style={styles.row}>
-                        <Text style={styles.label}>{blocked ? 'Origen de la regla' : 'Reglas evaluadas'}</Text>
+                        <Text style={styles.label}>{matched ? 'Origen de la regla' : 'Reglas evaluadas'}</Text>
                         <Text style={styles.value}>
-                            {blocked ? originLabel(evaluation.matches) : 'Lista general y personalizada'}
+                            {matched ? originLabel(evaluation.matches) : 'Lista general y personalizada'}
                         </Text>
                     </View>
+                    {matched ? (
+                        <View style={styles.row}>
+                            <Text style={styles.label}>Acción de la regla</Text>
+                            <Text style={styles.value}>{actionLabel(evaluation.action)}</Text>
+                        </View>
+                    ) : null}
+                    {evaluation.priorityConflict ? (
+                        <Text style={styles.warning}>
+                            Este dominio está en las dos listas con acciones distintas. Todavía no está definido cuál
+                            prevalece: se muestra la de la lista general y el resultado puede no coincidir con el
+                            backend.
+                        </Text>
+                    ) : null}
                 </SurfaceCard>
 
                 <View style={[styles.notice, { borderColor: toneColor }]}>
@@ -374,6 +421,7 @@ const styles = StyleSheet.create({
     badge: { alignItems: 'center', borderRadius: 48, height: 96, justifyContent: 'center', width: 96 },
     badgeBlocked: { backgroundColor: FIGMA_COLORS.softPurple },
     badgeAllowed: { backgroundColor: FIGMA_COLORS.positiveSoft },
+    badgeWarning: { backgroundColor: '#FDF3E1' },
     resultTitle: { fontSize: 26, fontWeight: '800', marginBottom: 8, textAlign: 'center' },
     resultText: {
         color: FIGMA_COLORS.muted,

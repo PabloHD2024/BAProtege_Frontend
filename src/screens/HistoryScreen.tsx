@@ -14,6 +14,7 @@ import NotificationBell from '../components/NotificationBell';
 import ResponsibleTabs from '../components/ResponsibleTabs';
 import { refreshAlerts } from '../services/alertsStore';
 import { EVENT_LABEL, severityMeta } from '../utils/alerts';
+import { actionLabel, parseAction } from '../utils/rules';
 import { formatDateTime } from '../utils/format';
 import { notify } from '../utils/notify';
 import type { AppScreenProps } from '../navigation/types';
@@ -22,18 +23,20 @@ type Tab = 'events' | 'alerts';
 
 const MAX_ITEMS = 100;
 
+const ACTION_COLOR = {
+  block: FIGMA_COLORS.danger,
+  alert: FIGMA_COLORS.warning,
+  log_only: FIGMA_COLORS.primary,
+} as const;
+
 /**
- * Estado a mostrar de un evento. Se decide por la clasificación del backend (`action`),
- * no por `es_critico`: un dominio sin coincidencia también viene como es_critico=true
- * y no debe presentarse como bloqueado.
+ * Estado a mostrar de un evento. Se decide por la acción que informa el backend
+ * (block → Bloqueado, alert → Alerta, log_only → Registrado, null → Sin coincidencia),
+ * no por `es_critico`. Una regla log_only coincidió: no es "Sin coincidencia".
  */
 function describeStatus(ev: ProtectionEvent): { label: string; color: string } {
-  if (ev.action === 'block') return { label: 'Bloqueado', color: FIGMA_COLORS.danger };
-  if (ev.action === 'alert') return { label: 'Alerta', color: FIGMA_COLORS.warning };
-  if (['domain', 'keyword', 'regex'].includes(ev.event_type)) {
-    return { label: 'Sin coincidencia', color: FIGMA_COLORS.muted };
-  }
-  return { label: 'Registrado', color: FIGMA_COLORS.primary };
+  const action = parseAction(ev.action);
+  return { label: actionLabel(action), color: action ? ACTION_COLOR[action] : FIGMA_COLORS.muted };
 }
 
 export default function HistoryScreen({ navigation }: AppScreenProps<'History'>) {
@@ -144,6 +147,7 @@ export default function HistoryScreen({ navigation }: AppScreenProps<'History'>)
           ) : (
             events.slice(0, MAX_ITEMS).map((item, index) => {
               const status = describeStatus(item);
+              // Solo block y alert se destacan; log_only y sin coincidencia no generan alerta
               const blocked = item.action === 'block' || item.action === 'alert';
               return (
                 <View key={item.id} style={[styles.event, index > 0 && styles.divided]}>
