@@ -23,75 +23,88 @@ Aplicación de control parental para prevenir el acceso a sitios de apuestas ile
 npm install
 npx expo start
 
-src
-├── components
-│   ├── ActionTile.tsx
-│   ├── BottomTabs.tsx
-│   ├── Button.tsx
-│   ├── CheckOption.tsx
-│   ├── FigmaScreen.tsx
-│   ├── index.ts
-│   ├── LotbaBrandMark.tsx
-│   ├── OnboardingArtwork.tsx
-│   ├── OnboardingBullet.tsx
-│   ├── PinEntry.tsx
-│   ├── SettingRow.tsx
-│   └── TextField.tsx
-├── data
-│   ├── blacklist.ts
-│   ├── historyEntries.ts
-│   ├── index.ts
-│   ├── onboarding.ts
-│   └── protectionSteps.ts
-├── navigation
-│   ├── RootNavigator.tsx
-│   └── types.ts
-├── screens
-│   ├── AccessCodeConfirmationScreen.tsx
-│   ├── AccessCodeSetupScreen.tsx
-│   ├── AccessibilitySetupScreen.tsx
-│   ├── ActivateScreen.tsx
-│   ├── ActivatingScreen.tsx
-│   ├── AddDeviceScreen.tsx
-│   ├── AutoStartSetupScreen.tsx
-│   ├── BackgroundWorkScreen.tsx
-│   ├── BlacklistScreen.tsx
-│   ├── BlockedSitesScreen.tsx
-│   ├── ConfigProtectionScreen.tsx
-│   ├── ConfigureAccessScreen.tsx
-│   ├── CustomListScreen.tsx
-│   ├── DevicesScreen.tsx
-│   ├── HistoryScreen.tsx
-│   ├── InterruptedScreen.tsx
-│   ├── KeepAppPinnedScreen.tsx
-│   ├── LinkDeviceGuideScreen.tsx
-│   ├── LinkDeviceScreen.tsx
-│   ├── LinkedScreen.tsx
-│   ├── LinkNewDeviceGuideScreen.tsx
-│   ├── LoginScreen.tsx
-│   ├── NotificationPermissionScreen.tsx
-│   ├── OnboardingScreen.tsx
-│   ├── ProfileScreen.tsx
-│   ├── ProtectedCodeScreen.tsx
-│   ├── ProtectedHomeScreen.tsx
-│   ├── RecoverScreen.tsx
-│   ├── RegisterScreen.tsx
-│   ├── RegistrationSuccessScreen.tsx
-│   ├── ResponsibleModeScreen.tsx
-│   ├── ScreenGalleryScreen.tsx
-│   ├── SettingsScreen.tsx
-│   ├── SetupStepScreen.tsx
-│   ├── SplashScreen.tsx
-│   ├── SummaryScreen.tsx
-│   ├── UninstallProtectionScreen.tsx
-│   ├── UsageModeScreen.tsx
-│   └── WelcomeScreen.tsx
-└── services
-    ├── api.ts
-    ├── deviceIdentity.ts
-    └── tokenStorage.ts
+.
+├── src
+│   ├── components
+│   │   ├── ActionTile.tsx
+│   │   ├── BottomTabs.tsx
+│   │   ├── Button.tsx
+│   │   ├── CheckOption.tsx
+│   │   ├── FigmaScreen.tsx
+│   │   ├── index.ts
+│   │   ├── LotbaBrandMark.tsx
+│   │   ├── OnboardingArtwork.tsx
+│   │   ├── OnboardingBullet.tsx
+│   │   ├── PinEntry.tsx
+│   │   ├── ResponsibleTabs.tsx
+│   │   ├── SettingRow.tsx
+│   │   └── TextField.tsx
+│   ├── data
+│   │   ├── blacklist.ts
+│   │   ├── historyEntries.ts
+│   │   ├── index.ts
+│   │   ├── onboarding.ts
+│   │   └── protectionSteps.ts
+│   ├── navigation
+│   │   ├── RootNavigator.tsx
+│   │   └── types.ts
+│   ├── screens
+│   │   ├── AccessCodeConfirmationScreen.tsx
+│   │   ├── AccessCodeSetupScreen.tsx
+│   │   ├── AccessibilitySetupScreen.tsx
+│   │   ├── ActivateScreen.tsx
+│   │   ├── ActivatingScreen.tsx
+│   │   ├── AddDeviceScreen.tsx
+│   │   ├── AutoStartSetupScreen.tsx
+│   │   ├── BackgroundWorkScreen.tsx
+│   │   ├── BlacklistScreen.tsx
+│   │   ├── BlockedSitesScreen.tsx
+│   │   ├── ConfigProtectionScreen.tsx
+│   │   ├── ConfigureAccessScreen.tsx
+│   │   ├── DevicesScreen.tsx
+│   │   ├── HistoryScreen.tsx
+│   │   ├── InterruptedScreen.tsx
+│   │   ├── KeepAppPinnedScreen.tsx
+│   │   ├── LinkDeviceGuideScreen.tsx
+│   │   ├── LinkDeviceScreen.tsx
+│   │   ├── LinkedScreen.tsx
+│   │   ├── LinkNewDeviceGuideScreen.tsx
+│   │   ├── LoginScreen.tsx
+│   │   ├── NotificationPermissionScreen.tsx
+│   │   ├── OnboardingScreen.tsx
+│   │   ├── ProfileScreen.tsx
+│   │   ├── ProtectedHomeScreen.tsx
+│   │   ├── ProtectionSimulatorScreen.tsx
+│   │   ├── RecoverScreen.tsx
+│   │   ├── RegisterScreen.tsx
+│   │   ├── RegistrationSuccessScreen.tsx
+│   │   ├── ResponsibleModeScreen.tsx
+│   │   ├── RoleSelectionScreen.tsx
+│   │   ├── ScreenGalleryScreen.tsx
+│   │   ├── SettingsScreen.tsx
+│   │   ├── SetupStepScreen.tsx
+│   │   ├── SplashScreen.tsx
+│   │   ├── SummaryScreen.tsx
+│   │   ├── UninstallProtectionScreen.tsx
+│   │   ├── UsageModeScreen.tsx
+│   │   └── WelcomeScreen.tsx
+│   ├── services
+│   │   ├── api.ts
+│   │   ├── deviceIdentity.ts
+│   │   ├── deviceSession.ts
+│   │   ├── rulesSync.ts
+│   │   ├── secureStorage.ts
+│   │   └── tokenStorage.ts
+│   └── utils
+│       ├── format.ts
+│       ├── notify.ts
+│       ├── pairing.ts
+│       ├── protection.ts
+│       └── rules.ts
+├── tsconfig.json
+└── vercel.json
 
-6 directories, 61 files
+10 directories, 98 files
 
 
 Flujos Principales
