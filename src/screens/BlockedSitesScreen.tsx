@@ -16,6 +16,8 @@ import {
 import type { AppScreenProps } from '../navigation/types';
 
 const PREVIEW_COUNT = 5;
+// Fondo suave para el estado "bloqueado" (no existe en FIGMA_COLORS)
+const DANGER_SOFT = '#FCEBED';
 
 export default function BlockedSitesScreen({
   navigation,
@@ -110,11 +112,28 @@ export default function BlockedSitesScreen({
             {rules.domain.slice(0, PREVIEW_COUNT).map(({ value: domain }, index) => (
               <View key={domain} style={[styles.categoryRow, index > 0 && styles.divided]}>
                 <View style={styles.categoryIcon}>
-                  <Globe2 color={FIGMA_COLORS.primary} size={19} />
+                  <Globe2 color={FIGMA_COLORS.primary} size={18} />
+                  <View style={styles.blockBadge}>
+                    <Ban color={FIGMA_COLORS.surface} size={9} strokeWidth={3} />
+                  </View>
                 </View>
-                <Text style={figmaStyles.rowTitle}>{domain}</Text>
+                <Text
+                  ellipsizeMode="middle"
+                  numberOfLines={1}
+                  style={[figmaStyles.rowTitle, styles.domainText]}
+                >
+                  {domain}
+                </Text>
+                <View style={styles.blockedPill}>
+                  <Text style={styles.blockedPillText}>Bloqueado</Text>
+                </View>
               </View>
             ))}
+            {rules.domain.length > PREVIEW_COUNT ? (
+              <Text style={[styles.moreText, styles.divided]}>
+                y {rules.domain.length - PREVIEW_COUNT} dominios más
+              </Text>
+            ) : null}
           </SurfaceCard>
         </>
       ) : null}
@@ -165,7 +184,7 @@ const styles = StyleSheet.create({
   preview: {
     marginBottom: 20,
     paddingHorizontal: 14,
-    paddingVertical:4,
+    paddingVertical: 6,
   },
   divided: {
     borderTopColor: FIGMA_COLORS.border,
@@ -179,7 +198,7 @@ const styles = StyleSheet.create({
   summaryIcon: {
     alignItems: 'center',
     backgroundColor: FIGMA_COLORS.softPurple,
-    borderRadius: 12,
+    borderRadius: 10,
     height: 44,
     justifyContent: 'center',
     marginRight: 12,
@@ -241,15 +260,51 @@ const styles = StyleSheet.create({
   categoryRow: {
     alignItems: 'center',
     flexDirection: 'row',
+    paddingVertical: 12,
   },
   categoryIcon: {
     alignItems: 'center',
     backgroundColor: FIGMA_COLORS.softPurple,
     borderRadius: 10,
-    height: 38,
+    height: 36,
     justifyContent: 'center',
-    marginRight: 11,
-    width: 38,
+    marginRight: 12,
+    width: 36,
+  },
+  blockBadge: {
+    alignItems: 'center',
+    backgroundColor: FIGMA_COLORS.danger,
+    borderColor: FIGMA_COLORS.surface,
+    borderRadius: 8,
+    borderWidth: 1.5,
+    bottom: -3,
+    height: 16,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: -3,
+    width: 16,
+  },
+  domainText: {
+    flex: 1,
+    fontSize: 14,
+    marginRight: 8,
+  },
+  blockedPill: {
+    backgroundColor: DANGER_SOFT,
+    borderRadius: 20,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  blockedPillText: {
+    color: FIGMA_COLORS.danger,
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  moreText: {
+    color: FIGMA_COLORS.muted,
+    fontSize: 12,
+    paddingVertical: 10,
+    textAlign: 'center',
   },
   activeText: {
     color: FIGMA_COLORS.positive,
