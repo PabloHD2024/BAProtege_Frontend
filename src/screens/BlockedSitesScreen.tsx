@@ -165,7 +165,7 @@ const styles = StyleSheet.create({
   preview: {
     marginBottom: 20,
     paddingHorizontal: 14,
-    paddingVertical: 0,
+    paddingVertical:4,
   },
   divided: {
     borderTopColor: FIGMA_COLORS.border,
