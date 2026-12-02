@@ -245,11 +245,11 @@ const styles = StyleSheet.create({
   categoryIcon: {
     alignItems: 'center',
     backgroundColor: FIGMA_COLORS.softPurple,
-    borderRadius: 20,
-    height: 32,
+    borderRadius: 10,
+    height: 38,
     justifyContent: 'center',
     marginRight: 11,
-    width: 32,
+    width: 38,
   },
   activeText: {
     color: FIGMA_COLORS.positive,
