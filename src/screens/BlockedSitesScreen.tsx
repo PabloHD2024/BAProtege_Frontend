@@ -174,7 +174,7 @@ const styles = StyleSheet.create({
   summary: {
     alignItems: 'center',
     flexDirection: 'row',
-    marginBottom: 16,
+    margin: 16,
   },
   summaryIcon: {
     alignItems: 'center',
