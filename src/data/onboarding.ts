@@ -10,6 +10,8 @@ export type OnboardingContent = {
     subtitle: string;
     bullets: string[];
     artwork?: ArtworkKind;
+    /** Muestra el logo de Android con "Disponible en Google Play". */
+    googlePlayBadge?: boolean;
 };
 
 export const ONBOARDING_CONTENT: Record<OnboardingStep, OnboardingContent> = {
@@ -44,6 +46,7 @@ export const ONBOARDING_CONTENT: Record<OnboardingStep, OnboardingContent> = {
         subtitle: 'Descargá BA Protege+ en el dispositivo que usarán tus hijos.',
         bullets: [],
         artwork: 'install',
+        googlePlayBadge: true,
     },
     5: {
         title: '4. Vinculá el dispositivo con la clave de acceso',

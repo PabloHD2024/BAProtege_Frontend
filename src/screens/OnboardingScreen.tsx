@@ -1,5 +1,5 @@
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar} from "react-native";
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Button from '../components/Button';
@@ -43,6 +43,20 @@ export default function OnboardingScreen({
                 </Text>
                 <Text style={styles.subtitle}>{content.subtitle}</Text>
                 {content.artwork ? <OnboardingArtwork kind={content.artwork} /> : null}
+                {content.googlePlayBadge ? (
+                    <View
+                        accessible
+                        accessibilityLabel="Disponible en Google Play"
+                        style={styles.googlePlay}
+                    >
+                        <Image
+                            resizeMode="contain"
+                            source={require('../../assets/android-logo-12378.png')}
+                            style={styles.androidLogo}
+                        />
+                        <Text style={styles.googlePlayText}>Disponible en Google Play</Text>
+                    </View>
+                ) : null}
                 {content.bullets.length > 0 ? (
                     <View style={styles.bullets}>
                         {content.bullets.map(bullet => (
@@ -104,6 +118,24 @@ const styles = StyleSheet.create({
         lineHeight: 20,
         marginTop: 10,
         textAlign: 'center',
+    },
+    googlePlay: {
+        alignItems: 'center',
+        flexDirection: 'row',
+        justifyContent: 'center',
+        marginTop: 16,
+    },
+    androidLogo: {
+        // El PNG tiene mucho margen transparente: 90px ≈ 50px de robot visible.
+        height: 90,
+        marginHorizontal: -18,
+        width: 90,
+    },
+    googlePlayText: {
+        color: FIGMA_COLORS.text,
+        fontSize: 20,
+        fontWeight: '700',
+        marginLeft: 4,
     },
     bullets: {
         alignSelf: 'stretch',
