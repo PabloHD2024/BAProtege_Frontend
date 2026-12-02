@@ -110,7 +110,7 @@ export default function BlockedSitesScreen({
             {rules.domain.slice(0, PREVIEW_COUNT).map(({ value: domain }, index) => (
               <View key={domain} style={[styles.categoryRow, index > 0 && styles.divided]}>
                 <View style={styles.categoryIcon}>
-                  <Globe2 color={FIGMA_COLORS.primary} size={14} />
+                  <Globe2 color={FIGMA_COLORS.primary} size={17} />
                 </View>
                 <Text style={figmaStyles.rowTitle}>{domain}</Text>
               </View>
@@ -196,8 +196,8 @@ const styles = StyleSheet.create({
   summaryCaption: {
     color: FIGMA_COLORS.muted,
     fontSize: 12,
-    lineHeight: 18,
-    marginTop: 3,
+    lineHeight: 20,
+    margin: 3,
   },
   status: {
     backgroundColor: FIGMA_COLORS.positiveSoft,
